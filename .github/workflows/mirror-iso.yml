@@ -1,0 +1,28 @@
+name: Mirror Android ISO to Assets Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror-iso:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download android-x86_64-9.0-r2.iso from SourceForge
+        run: |
+          curl -fSL --retry 5 --retry-delay 2 --speed-limit 10240 --speed-time 30 \
+            -A "StreamVM-Mirror/1.0" \
+            -o android-x86_64-9.0-r2.iso \
+            "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download"
+          ls -lh android-x86_64-9.0-r2.iso
+
+      - name: Upload to assets release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: assets
+          name: StreamVM Runtime Assets
+          files: android-x86_64-9.0-r2.iso
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
