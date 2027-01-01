@@ -1,0 +1,75 @@
+name: Build Zstd Golden Android QCOW2 Image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-golden:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install disk & QEMU tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-utils parted grub-pc-bin grub-common e2fsprogs p7zip-full
+
+      - name: Download android-x86_64-9.0-r2.iso from onetime CDN
+        run: |
+          curl -fSL --retry 5 -o android.iso \
+            "https://github.com/M0C3/onetime/releases/download/assets/android-x86_64-9.0-r2.iso"
+          ls -lh android.iso
+
+      - name: Build pre-installed bootable Android-x86 ext4 disk image
+        run: |
+          set -eux
+          truncate -s 8G android.raw
+          parted -s android.raw mklabel msdos
+          parted -s android.raw mkpart primary ext4 1MiB 100%
+          parted -s android.raw set 1 boot on
+
+          LOOP=$(sudo losetup --find --show --partscan android.raw)
+          echo "LOOP=$LOOP" >> $GITHUB_ENV
+          sudo mkfs.ext4 -F -L "Android-x86" "${LOOP}p1"
+
+          sudo mkdir -p /mnt/android /mnt/iso
+          sudo mount "${LOOP}p1" /mnt/android
+          sudo mount -o loop,ro android.iso /mnt/iso
+
+          sudo mkdir -p /mnt/android/android-9.0-r2/data /mnt/android/boot/grub
+          sudo cp /mnt/iso/kernel /mnt/android/android-9.0-r2/
+          sudo cp /mnt/iso/initrd.img /mnt/android/android-9.0-r2/
+          sudo cp /mnt/iso/ramdisk.img /mnt/android/android-9.0-r2/
+          sudo cp /mnt/iso/system.sfs /mnt/android/android-9.0-r2/
+          sudo chmod 777 /mnt/android/android-9.0-r2/data
+
+          sudo tee /mnt/android/boot/grub/grub.cfg > /dev/null <<'GRUBEOF'
+          set timeout=1
+          set default=0
+          menuentry 'Android-x86 9.0-r2 (StreamVM)' {
+              search --file --no-floppy --set=root /android-9.0-r2/system.sfs
+              linux /android-9.0-r2/kernel root=/dev/ram0 androidboot.selinux=permissive quiet SRC=/android-9.0-r2
+              initrd /android-9.0-r2/initrd.img
+          }
+          GRUBEOF
+
+          sudo grub-install --target=i386-pc --boot-directory=/mnt/android/boot --modules="part_msdos ext2 normal linux search" --force "$LOOP"
+          sudo sync
+          sudo umount /mnt/iso
+          sudo umount /mnt/android
+          sudo losetup -d "$LOOP"
+
+      - name: Compress to Zstd QCOW2 (base_android_tv.qcow2)
+        run: |
+          qemu-img convert -p -c -o compression_type=zstd -O qcow2 android.raw base_android_tv.qcow2
+          ls -lh base_android_tv.qcow2
+
+      - name: Upload base_android_tv.qcow2 to assets release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: assets
+          name: StreamVM Runtime Assets
+          files: base_android_tv.qcow2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
